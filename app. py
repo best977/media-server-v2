@@ -1,0 +1,66 @@
+import os
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+import yt_dlp
+
+app = Flask(__name__)
+CORS(app)
+
+@app.route('/', methods=['GET'])
+def home():
+    return jsonify({"status": "Server is active and ready"}), 200
+
+@app.route('/api/extract', methods=['POST'])
+def extract_media():
+    data = request.get_json(silent=True) or {}
+    url = (data.get('url') or '').strip()
+
+    if not url or not url.startswith(('http://', 'https://')):
+        return jsonify({"error": "يرجى إرسال رابط صحيح يبدأ بـ http أو https"}), 400
+
+    ydl_opts = {
+        'quiet': True,
+        'no_warnings': True,
+        'noplaylist': True,
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+
+        title = info.get('title', 'media')
+        thumbnail = info.get('thumbnail')
+
+        # البحث عن أفضل رابط فيديو وصوت مباشر
+        video_url = info.get('url')
+        audio_url = None
+
+        formats = info.get('formats') or []
+        for f in reversed(formats):
+            f_url = f.get('url')
+            if not f_url:
+                continue
+            if not video_url and f.get('vcodec') != 'none':
+                video_url = f_url
+            if not audio_url and f.get('acodec') != 'none' and f.get('vcodec') == 'none':
+                audio_url = f_url
+            if video_url and audio_url:
+                break
+
+        # كاحتياط لو لم يوجد صوت منفصل، نستخدم نفس رابط الوسائط
+        if not audio_url:
+            audio_url = video_url
+
+        return jsonify({
+            "title": title,
+            "thumbnail": thumbnail,
+            "video_url": video_url,
+            "audio_url": audio_url
+        }), 200
+
+    except Exception as e:
+        return jsonify({"error": f"تعذر استخراج الرابط: {str(e)}"}), 500
+
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 8000))
+    app.run(host='0.0.0.0', port=port)
